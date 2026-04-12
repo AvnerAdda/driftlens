@@ -1,0 +1,4 @@
+this is not valid openapi at all
+paths:
+  - invalid list format
+components: "should be object not string"

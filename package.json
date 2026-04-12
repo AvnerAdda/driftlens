@@ -1,0 +1,22 @@
+{
+  "name": "driftlens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w packages/types && npm run build -w packages/mcp-server && npm run build -w packages/analysis && npm run build -w packages/agent",
+    "test": "vitest run --passWithNoTests",
+    "clean": "npm run clean -w packages/types && npm run clean -w packages/mcp-server && npm run clean -w packages/analysis && npm run clean -w packages/agent"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "typescript": "~5.7.0",
+    "vitest": "^3.0.0"
+  }
+}
