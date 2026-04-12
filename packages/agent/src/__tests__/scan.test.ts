@@ -15,10 +15,12 @@ describe("scan integration", () => {
     expect(openapiResult.ok).toBe(true);
     if (!openapiResult.ok) return;
 
-    const signals = detectDrift([prismaResult.data, openapiResult.data]);
+    const result = detectDrift([prismaResult.data, openapiResult.data]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
 
     // Should detect at least the missing 'email' field (DB003)
-    const db003Signals = signals.filter((s) => s.ruleId === "DB003");
+    const db003Signals = result.data.filter((s) => s.ruleId === "DB003");
     expect(db003Signals.length).toBeGreaterThanOrEqual(1);
 
     const emailSignal = db003Signals.find((s) =>
@@ -40,12 +42,14 @@ describe("scan integration", () => {
     expect(openapiResult.ok).toBe(true);
     if (!openapiResult.ok) return;
 
-    const signals = detectDrift([prismaResult.data, openapiResult.data]);
+    const result = detectDrift([prismaResult.data, openapiResult.data]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
 
     // DB003: With consistent spec, email is present — but 'role' is still missing from OpenAPI
     // DB002: nullable mismatches may exist
     // So we check that specifically no DB003 for 'email'
-    const emailSignals = signals.filter(
+    const emailSignals = result.data.filter(
       (s) => s.ruleId === "DB003" && s.description.includes("email"),
     );
     expect(emailSignals).toHaveLength(0);

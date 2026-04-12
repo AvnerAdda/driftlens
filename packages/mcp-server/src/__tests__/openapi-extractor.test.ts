@@ -19,6 +19,17 @@ describe("extractOpenApi", () => {
     expect(endpoints).toHaveLength(2);
   });
 
+  it("populates sourceFile, extractedAt, and metadata", async () => {
+    const result = await extractOpenApi(fixture("simple-blog-openapi.yaml"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.sourceFile).toContain("simple-blog-openapi.yaml");
+    expect(result.data.extractedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.data.metadata).toBeDefined();
+    expect(result.data.metadata.version).toBeDefined();
+  });
+
   it("extracts schema properties with correct types and required flags", async () => {
     const result = await extractOpenApi(fixture("simple-blog-openapi.yaml"));
     expect(result.ok).toBe(true);

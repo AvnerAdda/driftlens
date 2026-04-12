@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { validate, dereference } from "@scalar/openapi-parser";
+import { z } from "zod";
 import type {
   LayerState,
   Entity,
@@ -39,9 +40,8 @@ function extractSchemaProperties(
   return properties;
 }
 
-export async function extractOpenApi(
-  filePath: string,
-): Promise<Result<LayerState, ExtractorError>> {
+async function handler(input: { filePath: string }): Promise<Result<LayerState, ExtractorError>> {
+  const { filePath } = input;
   let content: string;
   try {
     content = await readFile(filePath, "utf-8");
@@ -121,12 +121,12 @@ export async function extractOpenApi(
   const paths = (schema as Record<string, unknown>).paths as
     | Record<string, Record<string, unknown>>
     | undefined;
-  const httpMethods = ["get", "post", "put", "delete", "patch", "head", "options"];
+  const HTTP_METHODS = ["get", "post", "put", "delete", "patch", "head", "options"];
 
   if (paths) {
     for (const [path, pathItem] of Object.entries(paths)) {
       for (const [method, operation] of Object.entries(pathItem)) {
-        if (httpMethods.includes(method) && operation) {
+        if (HTTP_METHODS.includes(method) && operation) {
           const op = operation as Record<string, unknown>;
           entities.push({
             name: `${method.toUpperCase()} ${path}`,
@@ -153,4 +153,16 @@ export async function extractOpenApi(
     entities,
     metadata: { version: validation.version },
   });
+}
+
+export const openapiExtractor = {
+  name: "extract_openapi_spec",
+  description: "Extract entities and properties from an OpenAPI/Swagger specification",
+  inputSchema: z.object({ filePath: z.string() }),
+  handler,
+} as const;
+
+/** Convenience wrapper for direct use */
+export async function extractOpenApi(filePath: string): Promise<Result<LayerState, ExtractorError>> {
+  return handler({ filePath });
 }

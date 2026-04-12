@@ -1,5 +1,6 @@
-import type { DriftSignal, LayerState } from "@driftlens/types";
-import { allRules } from "./rules/index.js";
+import type { AnalysisError, DriftSignal, LayerState, Result } from "@driftlens/types";
+import { ok } from "@driftlens/types";
+import { ALL_RULES } from "./rules/index.js";
 
 const SEVERITY_ORDER: Record<string, number> = {
   critical: 0,
@@ -8,10 +9,10 @@ const SEVERITY_ORDER: Record<string, number> = {
   low: 3,
 };
 
-export function detectDrift(layers: LayerState[]): DriftSignal[] {
+export function detectDrift(layers: LayerState[]): Result<DriftSignal[], AnalysisError> {
   const signals: DriftSignal[] = [];
 
-  for (const rule of allRules) {
+  for (const rule of ALL_RULES) {
     // Find all source/target layer pairs that match this rule
     const sourceLayers = layers.filter((l) =>
       rule.sourceLayers.includes(l.layer),
@@ -34,5 +35,5 @@ export function detectDrift(layers: LayerState[]): DriftSignal[] {
       (SEVERITY_ORDER[a.severity] ?? 99) - (SEVERITY_ORDER[b.severity] ?? 99),
   );
 
-  return signals;
+  return ok(signals);
 }

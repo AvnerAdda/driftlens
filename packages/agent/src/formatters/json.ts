@@ -8,11 +8,13 @@ export interface JsonOutput {
     warnings: number;
   };
   errors: string[];
+  skippedChecks: Array<{ check: string; reason: string }>;
 }
 
 export function formatJsonOutput(
   signals: DriftSignal[],
   errors: string[] = [],
+  skippedChecks: Array<{ check: string; reason: string }> = [],
 ): string {
   const errorCount = signals.filter(
     (s) => s.severity === "critical" || s.severity === "high",
@@ -27,6 +29,7 @@ export function formatJsonOutput(
       warnings: warnCount,
     },
     errors,
+    skippedChecks,
   };
 
   return JSON.stringify(output, null, 2);

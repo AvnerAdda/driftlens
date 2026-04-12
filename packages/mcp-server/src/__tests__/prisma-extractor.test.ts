@@ -36,6 +36,16 @@ describe("extractPrisma", () => {
     expect(idProp!.metadata.isId).toBe(true);
   });
 
+  it("populates sourceFile, extractedAt, and metadata", async () => {
+    const result = await extractPrisma(fixture("simple-blog.prisma"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.sourceFile).toContain("simple-blog.prisma");
+    expect(result.data.extractedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(result.data.metadata).toBeDefined();
+  });
+
   it("extracts enum blocks as entities", async () => {
     const result = await extractPrisma(fixture("simple-blog.prisma"));
     expect(result.ok).toBe(true);

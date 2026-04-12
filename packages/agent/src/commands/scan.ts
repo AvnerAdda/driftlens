@@ -1,10 +1,12 @@
+import { writeFile } from "node:fs/promises";
+import { consola } from "consola";
+import ora from "ora";
 import type { LayerState, ExtractorError } from "@driftlens/types";
 import { extractPrisma, extractOpenApi } from "@driftlens/mcp-server";
 import { detectDrift } from "@driftlens/analysis";
 import { autoDetectStacks } from "../auto-detect.js";
 import { formatTextOutput } from "../formatters/text.js";
 import { formatJsonOutput } from "../formatters/json.js";
-import ora from "ora";
 
 export interface ScanOptions {
   format?: string;
@@ -12,6 +14,7 @@ export interface ScanOptions {
   verbose?: boolean;
   debug?: boolean;
   strict?: boolean;
+  failFast?: boolean;
   jsonOutput?: string;
 }
 
@@ -22,6 +25,8 @@ const EXTRACTOR_MAP: Record<string, ExtractFn> = {
   openapi: extractOpenApi,
 };
 
+const logger = consola.withTag("driftlens");
+
 export async function scan(
   cwd: string,
   options: ScanOptions = {},
@@ -29,6 +34,15 @@ export async function scan(
   const isTTY = process.stderr.isTTY && !process.env.CI;
   const isQuiet = options.quiet ?? false;
   const outputFormat = options.format ?? "text";
+
+  // Configure consola verbosity
+  if (options.debug) {
+    consola.level = 5;
+  } else if (options.verbose) {
+    consola.level = 4;
+  } else if (isQuiet) {
+    consola.level = 0;
+  }
 
   // Step 1: Auto-detect stacks
   const spinner = isTTY && !isQuiet ? ora({ stream: process.stderr }) : null;
@@ -38,11 +52,7 @@ export async function scan(
 
   if (stacks.length === 0) {
     spinner?.fail("No supported stacks found");
-    if (!isQuiet) {
-      process.stderr.write(
-        "No Prisma schemas or OpenAPI specs found in the current directory.\n",
-      );
-    }
+    logger.error("No Prisma schemas or OpenAPI specs found in the current directory.");
     return 2;
   }
 
@@ -52,11 +62,13 @@ export async function scan(
   // Step 2: Extract each stack
   const layers: LayerState[] = [];
   const errors: string[] = [];
+  const skippedChecks: Array<{ check: string; reason: string }> = [];
 
   for (const stack of stacks) {
     const extractFn = EXTRACTOR_MAP[stack.name];
     if (!extractFn) {
       errors.push(`No extractor for stack: ${stack.name}`);
+      if (options.failFast) return 2;
       continue;
     }
 
@@ -72,22 +84,32 @@ export async function scan(
     } else {
       spinner?.fail(`Failed to parse ${stack.name}: ${result.error.message}`);
       errors.push(`${stack.name}: ${result.error.message}`);
+      if (options.failFast) return 2;
     }
   }
 
+  // Track skipped checks (LLM analysis not available without auth)
+  skippedChecks.push({
+    check: "llm_semantic_analysis",
+    reason: "No API key configured. Run 'driftlens auth login' for AI-powered analysis.",
+  });
+
   if (layers.length === 0) {
-    if (!isQuiet) {
-      process.stderr.write("No layers could be parsed.\n");
-    }
+    logger.error("No layers could be parsed.");
     return 2;
   }
 
   // Step 3: Detect drift
-  const signals = detectDrift(layers);
+  const result = detectDrift(layers);
+  if (!result.ok) {
+    logger.error(`Analysis failed: ${result.error.message}`);
+    return 2;
+  }
+  const signals = result.data;
 
   // Step 4: Output results
   if (outputFormat === "json") {
-    process.stdout.write(formatJsonOutput(signals, errors) + "\n");
+    process.stdout.write(formatJsonOutput(signals, errors, skippedChecks) + "\n");
   } else {
     if (signals.length === 0) {
       const totalEntities = layers.reduce(
@@ -106,12 +128,11 @@ export async function scan(
 
   // Step 5: Write JSON output file if requested
   if (options.jsonOutput) {
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(options.jsonOutput, formatJsonOutput(signals, errors) + "\n");
+    await writeFile(options.jsonOutput, formatJsonOutput(signals, errors, skippedChecks) + "\n");
   }
 
   // Step 6: Exit code
   if (signals.length > 0) return 1;
-  if (options.strict && errors.length > 0) return 3;
+  if (options.strict && skippedChecks.length > 0) return 3;
   return 0;
 }

@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { version } from "./version.js";
+import { VERSION } from "./version.js";
 import { scan } from "./commands/scan.js";
 
 export async function run(argv: string[] = process.argv): Promise<void> {
@@ -10,16 +10,17 @@ export async function run(argv: string[] = process.argv): Promise<void> {
     .description(
       "Cross-stack drift detection — find inconsistencies between your database, API, and frontend",
     )
-    .version(version);
+    .version(VERSION);
 
   program
     .command("scan", { isDefault: true })
     .description("Scan for drift across detected stacks")
-    .option("--format <format>", "Output format: text, json", "text")
+    .option("--format <format>", "Output format: text, json, sarif, markdown", "text")
     .option("-q, --quiet", "Show errors and result summary only")
     .option("-v, --verbose", "Show detailed processing info")
     .option("--debug", "Show internal state and debug info")
     .option("--strict", "Exit 3 when checks are skipped")
+    .option("--fail-fast", "Stop on first error")
     .option("--json-output <file>", "Write JSON report to file")
     .action(async (options) => {
       const exitCode = await scan(process.cwd(), {
@@ -28,6 +29,7 @@ export async function run(argv: string[] = process.argv): Promise<void> {
         verbose: options.verbose,
         debug: options.debug,
         strict: options.strict,
+        failFast: options.failFast,
         jsonOutput: options.jsonOutput,
       });
       process.exit(exitCode);

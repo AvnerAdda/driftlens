@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { getSchema } from "@mrleebo/prisma-ast";
+import { z } from "zod";
 import type {
   LayerState,
   Entity,
@@ -36,9 +37,8 @@ function isRelationField(
   return !(typeName in PRISMA_TYPE_MAP);
 }
 
-export async function extractPrisma(
-  filePath: string,
-): Promise<Result<LayerState, ExtractorError>> {
+async function handler(input: { filePath: string }): Promise<Result<LayerState, ExtractorError>> {
+  const { filePath } = input;
   let content: string;
   try {
     content = await readFile(filePath, "utf-8");
@@ -113,4 +113,16 @@ export async function extractPrisma(
     entities,
     metadata: {},
   });
+}
+
+export const prismaExtractor = {
+  name: "extract_prisma_schema",
+  description: "Extract entities and properties from a Prisma schema file",
+  inputSchema: z.object({ filePath: z.string() }),
+  handler,
+} as const;
+
+/** Convenience wrapper for direct use */
+export async function extractPrisma(filePath: string): Promise<Result<LayerState, ExtractorError>> {
+  return handler({ filePath });
 }
