@@ -1,0 +1,6 @@
+services:
+  db:
+    image: postgres
+    environment:
+      - INVALID_YAML: [broken
+      : missing_key

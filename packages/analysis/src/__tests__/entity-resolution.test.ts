@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { normalizeEntityName, diceCoefficient } from "../entity-resolution.js";
+import type { Entity, LayerState } from "@driftlens/types";
+import { normalizeEntityName, diceCoefficient, findMatchingEntity } from "../entity-resolution.js";
+
+function makeEntity(name: string, kind: string, propertyNames: string[]): Entity {
+  return {
+    name,
+    kind,
+    properties: propertyNames.map((propertyName) => ({
+      name: propertyName,
+      type: "string",
+      required: true,
+      metadata: {},
+    })),
+  };
+}
+
+function makeFrontendState(entities: Entity[]): LayerState {
+  return {
+    layer: "frontend",
+    format: "typescript",
+    sourceFile: "types.ts",
+    extractedAt: new Date().toISOString(),
+    entities,
+    metadata: {},
+  };
+}
 
 describe("normalizeEntityName", () => {
   it("normalizes PascalCase to lowercase", () => {
@@ -54,5 +79,40 @@ describe("diceCoefficient", () => {
     const score = diceCoefficient("user_email", "user_name");
     expect(score).toBeGreaterThan(0.3);
     expect(score).toBeLessThan(0.8);
+  });
+});
+
+describe("findMatchingEntity", () => {
+  it("does not fuzzy-match DB models to external provider DTOs", () => {
+    const dbEntity = makeEntity("GitRepository", "table", [
+      "id",
+      "name",
+      "groupName",
+      "baseBranchName",
+      "gitOrganizationId",
+      "createdAt",
+      "updatedAt",
+    ]);
+    const frontend = makeFrontendState([
+      makeEntity("RemoteGitRepository", "interface", [
+        "name",
+        "url",
+        "private",
+        "fullName",
+        "defaultBranch",
+        "groupName",
+      ]),
+    ]);
+
+    expect(findMatchingEntity("GitRepository", frontend, dbEntity)).toBeUndefined();
+  });
+
+  it("still accepts exact matches for provider-prefixed model names", () => {
+    const dbEntity = makeEntity("GithubRepository", "table", ["id", "name"]);
+    const frontend = makeFrontendState([
+      makeEntity("GithubRepository", "interface", ["id", "name"]),
+    ]);
+
+    expect(findMatchingEntity("GithubRepository", frontend, dbEntity)?.name).toBe("GithubRepository");
   });
 });

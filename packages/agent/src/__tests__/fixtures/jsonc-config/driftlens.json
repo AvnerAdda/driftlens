@@ -1,0 +1,10 @@
+{
+  // This is a JSONC comment
+  "$schema": "https://driftlens.dev/schema.json",
+  "rules": {
+    "DB001": "error",
+    /* Multi-line comment
+       spanning multiple lines */
+    "DB003": "off"
+  }
+}

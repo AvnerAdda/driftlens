@@ -4,3 +4,5 @@ dist/
 *.md
 .driftlens/
 *.tsbuildinfo
+.DS_Store
+!README.md

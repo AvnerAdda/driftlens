@@ -1,0 +1,4 @@
+model ConfigFileUser {
+  id   Int    @id
+  name String
+}

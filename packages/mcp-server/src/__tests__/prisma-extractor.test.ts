@@ -90,6 +90,47 @@ describe("extractPrisma", () => {
     expect(result.error.code).toBe("parse_error");
   });
 
+  it("recursively reads multi-file schema directories and skips migrations", async () => {
+    const result = await extractPrisma(fixture("multi-file-prisma"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.entities.map((e) => e.name)).toEqual(
+      expect.arrayContaining(["User", "Post", "Role"]),
+    );
+    expect(result.data.entities.map((e) => e.name)).not.toContain("OldMigrationModel");
+  });
+
+  it("resolves package.json prisma.schema configuration", async () => {
+    const result = await extractPrisma(fixture("configured-prisma"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.entities.map((e) => e.name)).toContain("ConfiguredUser");
+  });
+
+  it("resolves prisma.config.ts schema configuration", async () => {
+    const result = await extractPrisma(fixture("prisma-config-project"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.entities.map((e) => e.name)).toContain("ConfigFileUser");
+  });
+
+  it("parses schemas containing block comments", async () => {
+    const result = await extractPrisma(fixture("block-comments.prisma"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    // 2 models + 1 enum, none lost to /** */ tokenization failures
+    const names = result.data.entities.map((e) => e.name).sort();
+    expect(names).toEqual(["ErrorGroupState", "Post", "User"]);
+
+    // block-comment-like text inside a string default is untouched
+    const post = result.data.entities.find((e) => e.name === "Post");
+    expect(post!.properties.map((p) => p.name)).toContain("title");
+  });
+
   it("returns file_not_found for missing file", async () => {
     const result = await extractPrisma(fixture("nonexistent.prisma"));
     expect(result.ok).toBe(false);

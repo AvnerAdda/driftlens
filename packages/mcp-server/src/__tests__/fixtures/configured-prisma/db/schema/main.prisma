@@ -1,0 +1,4 @@
+model ConfiguredUser {
+  id    Int    @id
+  email String
+}

@@ -12,6 +12,8 @@
   "scripts": {
     "build": "npm run build -w packages/types && npm run build -w packages/mcp-server && npm run build -w packages/analysis && npm run build -w packages/agent",
     "test": "vitest run --passWithNoTests",
+    "bench": "vitest bench --run --passWithNoTests",
+    "pack:dry-run": "npm pack --dry-run -w packages/types && npm pack --dry-run -w packages/mcp-server && npm pack --dry-run -w packages/analysis && npm pack --dry-run -w packages/agent",
     "clean": "npm run clean -w packages/types && npm run clean -w packages/mcp-server && npm run clean -w packages/analysis && npm run clean -w packages/agent"
   },
   "devDependencies": {

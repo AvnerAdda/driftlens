@@ -1,0 +1,13 @@
+openapi: "3.1.0"
+info:
+  title: Enum API
+  version: "1.0.0"
+paths: {}
+components:
+  schemas:
+    ActionType:
+      type: string
+      enum:
+        - LABEL
+        - ARCHIVE
+        - MARK_READ

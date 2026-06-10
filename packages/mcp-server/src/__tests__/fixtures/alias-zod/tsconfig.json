@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    // path aliases exercised by the Zod extractor's jiti loader
+    "paths": {
+      "@lib/*": ["./lib/*"]
+    }
+  }
+}

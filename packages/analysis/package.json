@@ -8,13 +8,19 @@
       "types": "./dist/index.d.ts"
     }
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "prebuild": "rm -rf dist *.tsbuildinfo",
     "build": "tsc -b",
     "test": "vitest run",
+    "prepack": "npm run build",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
     "@driftlens/types": "*",
+    "yaml": "^2.8.3",
     "zod": "^3.24.0"
   }
 }

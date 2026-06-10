@@ -47,3 +47,22 @@ export type { DriftRule } from "./rules.js";
 
 export { ConfigSchema, RuleLevelSchema } from "./config.js";
 export type { Config } from "./config.js";
+
+export {
+  SuppressionSourceSchema,
+  SuppressionEntrySchema,
+  RenameEntrySchema,
+  DriftlensIgnoreSchema,
+  SuppressionContextSchema,
+  InlineSuppressionSchema,
+  BulkSuppressionEntrySchema,
+} from "./suppression.js";
+export type {
+  SuppressionSource,
+  SuppressionEntry,
+  RenameEntry,
+  DriftlensIgnore,
+  SuppressionContext,
+  InlineSuppression,
+  BulkSuppressionEntry,
+} from "./suppression.js";

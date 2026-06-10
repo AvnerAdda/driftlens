@@ -20,6 +20,7 @@ export const EntitySchema = z.object({
   name: z.string(),
   kind: z.string(),
   properties: z.array(PropertySchema),
+  metadata: z.record(z.unknown()).optional(),
 });
 export type Entity = z.infer<typeof EntitySchema>;
 

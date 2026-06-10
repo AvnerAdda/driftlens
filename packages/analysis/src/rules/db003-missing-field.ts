@@ -1,5 +1,6 @@
 import type { DriftRule, DriftSignal, LayerState } from "@driftlens/types";
 import { findMatchingEntity, findMatchingProperty } from "../entity-resolution.js";
+import { isSecurityField, isInfrastructureField } from "../schema-classification.js";
 
 export const db003MissingField: DriftRule = {
   id: "DB003",
@@ -15,14 +16,25 @@ export const db003MissingField: DriftRule = {
 
     for (const entity of source.entities) {
       if (entity.kind !== "table") continue;
-      const targetEntity = findMatchingEntity(entity.name, target);
+      const targetEntity = findMatchingEntity(entity.name, target, entity);
       if (!targetEntity || targetEntity.kind !== "schema") continue;
 
       for (const prop of entity.properties) {
         // Skip relation fields — they're Prisma-internal and don't map to API
         if (prop.metadata.isRelation) continue;
 
-        const targetProp = findMatchingProperty(prop.name, targetEntity);
+        // Skip security-sensitive fields — intentionally excluded from APIs
+        if (isSecurityField(prop.name)) continue;
+
+        // Skip infrastructure/audit fields — commonly omitted from responses
+        if (isInfrastructureField(prop.name)) continue;
+
+        const targetProp = findMatchingProperty(prop.name, targetEntity, {
+          sourceType: prop.type,
+          sourceLayer: source.layer,
+          targetLayer: target.layer,
+          sourceOriginalType: prop.metadata.originalType as string | undefined,
+        });
         if (!targetProp) {
           signals.push({
             id: `DB003-${entity.name}-${prop.name}`,

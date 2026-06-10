@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { getSchema } from "@mrleebo/prisma-ast";
 import { z } from "zod";
 import type {
@@ -37,11 +38,163 @@ function isRelationField(
   return !(typeName in PRISMA_TYPE_MAP);
 }
 
+const IGNORED_PRISMA_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "build",
+  "migrations",
+]);
+
+async function resolvePackageJsonSchema(filePath: string): Promise<string | undefined> {
+  try {
+    const content = await readFile(filePath, "utf-8");
+    const parsed = JSON.parse(content) as { prisma?: { schema?: unknown } };
+    if (typeof parsed.prisma?.schema !== "string") return undefined;
+    return resolve(dirname(filePath), parsed.prisma.schema);
+  } catch {
+    return undefined;
+  }
+}
+
+async function resolvePrismaConfigSchema(filePath: string): Promise<string | undefined> {
+  try {
+    const content = await readFile(filePath, "utf-8");
+    const match = content.match(/\bschema\s*:\s*["'`]([^"'`]+)["'`]/)
+      ?? content.match(/\bschema\s*=\s*["'`]([^"'`]+)["'`]/);
+    if (!match) return undefined;
+    return resolve(dirname(filePath), match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+async function resolveConfiguredSchemaFromDir(dir: string): Promise<string | undefined> {
+  const packageSchema = await resolvePackageJsonSchema(join(dir, "package.json"));
+  if (packageSchema) return packageSchema;
+
+  for (const configName of ["prisma.config.ts", "prisma.config.js", "prisma.config.mjs", "prisma.config.cjs"]) {
+    const configSchema = await resolvePrismaConfigSchema(join(dir, configName));
+    if (configSchema) return configSchema;
+  }
+
+  return undefined;
+}
+
+async function readPrismaContent(filePath: string): Promise<string> {
+  const fileStat = await stat(filePath);
+
+  if (fileStat.isDirectory()) {
+    const configuredSchema = await resolveConfiguredSchemaFromDir(filePath);
+    if (configuredSchema) {
+      return readPrismaContent(configuredSchema);
+    }
+    return concatenatePrismaDir(filePath);
+  }
+
+  if (basename(filePath) === "package.json") {
+    const configuredSchema = await resolvePackageJsonSchema(filePath);
+    if (configuredSchema) return readPrismaContent(configuredSchema);
+  }
+
+  if (basename(filePath).startsWith("prisma.config.")) {
+    const configuredSchema = await resolvePrismaConfigSchema(filePath);
+    if (configuredSchema) return readPrismaContent(configuredSchema);
+  }
+
+  return readFile(filePath, "utf-8");
+}
+
+async function findPrismaFiles(dir: string): Promise<string[]> {
+  const files: string[] = [];
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const entryPath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (IGNORED_PRISMA_DIRS.has(entry.name)) continue;
+        files.push(...await findPrismaFiles(entryPath));
+        continue;
+      }
+      if (entry.isFile() && entry.name.endsWith(".prisma")) {
+        files.push(entryPath);
+      }
+    }
+  } catch {
+    return [];
+  }
+  return files.sort();
+}
+
+async function concatenatePrismaDir(dir: string): Promise<string> {
+  const files = await findPrismaFiles(dir);
+  return concatenateFiles(files);
+}
+
+async function concatenateFiles(files: string[]): Promise<string> {
+  const contents: string[] = [];
+  for (const file of files) {
+    try {
+      const content = await readFile(file, "utf-8");
+      contents.push(content);
+    } catch {
+      // Skip unreadable files
+    }
+  }
+  return contents.join("\n\n");
+}
+
+/**
+ * Strip block comments before parsing — @mrleebo/prisma-ast cannot tokenize
+ * them (JSDoc-style comments appear in real-world schemas, e.g. trigger.dev).
+ * Quoted strings are respected and line counts are preserved.
+ */
+function stripBlockComments(source: string): string {
+  let out = "";
+  let i = 0;
+  let inString = false;
+  while (i < source.length) {
+    const ch = source[i];
+    if (inString) {
+      out += ch;
+      if (ch === '"' && source[i - 1] !== "\\") inString = false;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      // line comment (// or ///) — copy through to end of line
+      const eol = source.indexOf("\n", i);
+      const end = eol === -1 ? source.length : eol;
+      out += source.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2);
+      const end = close === -1 ? source.length : close + 2;
+      // replace the comment with its newlines so line numbers stay stable
+      out += source.slice(i, end).replace(/[^\n]/g, "");
+      i = end;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 async function handler(input: { filePath: string }): Promise<Result<LayerState, ExtractorError>> {
   const { filePath } = input;
   let content: string;
   try {
-    content = await readFile(filePath, "utf-8");
+    content = await readPrismaContent(filePath);
   } catch {
     return err({
       code: "file_not_found",
@@ -51,9 +204,18 @@ async function handler(input: { filePath: string }): Promise<Result<LayerState, 
     });
   }
 
+  if (!content.trim()) {
+    return err({
+      code: "parse_error",
+      message: "Empty Prisma schema",
+      sourceFile: filePath,
+      retryable: false,
+    });
+  }
+
   let schema;
   try {
-    schema = getSchema(content);
+    schema = getSchema(stripBlockComments(content));
   } catch (e) {
     return err({
       code: "parse_error",
@@ -117,7 +279,7 @@ async function handler(input: { filePath: string }): Promise<Result<LayerState, 
 
 export const prismaExtractor = {
   name: "extract_prisma_schema",
-  description: "Extract entities and properties from a Prisma schema file",
+  description: "Extract entities and properties from a Prisma schema file or directory",
   inputSchema: z.object({ filePath: z.string() }),
   handler,
 } as const;

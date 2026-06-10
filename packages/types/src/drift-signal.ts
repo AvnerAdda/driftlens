@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SuppressionContextSchema } from "./suppression.js";
 
 export const SeveritySchema = z.enum(["critical", "high", "medium", "low"]);
 export type Severity = z.infer<typeof SeveritySchema>;
@@ -31,5 +32,6 @@ export const DriftSignalSchema = z.object({
   description: z.string(),
   evidence: z.array(EvidenceSchema),
   suggestion: z.string(),
+  suppression: SuppressionContextSchema.optional(),
 });
 export type DriftSignal = z.infer<typeof DriftSignalSchema>;

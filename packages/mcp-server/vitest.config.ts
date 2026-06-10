@@ -1,7 +1,10 @@
-import { defineConfig } from "vitest/config";
+import { defineProject } from "vitest/config";
 
-export default defineConfig({
+export default defineProject({
   test: {
     include: ["src/__tests__/**/*.test.ts"],
+    benchmark: {
+      include: ["src/__tests__/**/*.bench.ts"],
+    },
   },
 });

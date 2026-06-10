@@ -5,6 +5,7 @@
     "rootDir": "src"
   },
   "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.bench.ts", "src/**/__tests__/**", "src/**/fixtures/**"],
   "references": [
     { "path": "../types" },
     { "path": "../mcp-server" },

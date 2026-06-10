@@ -1,0 +1,3 @@
+model OldMigrationModel {
+  id Int @id
+}

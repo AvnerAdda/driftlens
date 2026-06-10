@@ -1,0 +1,41 @@
+openapi: 3.1.0
+info:
+  title: Nullable Dialects API
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Contact:
+      type: object
+      required:
+        - id
+        - legacyNote
+        - unionNote
+        - tags
+      properties:
+        id:
+          type: string
+        legacyNote:
+          type: string
+          nullable: true
+        unionNote:
+          type:
+            - string
+            - "null"
+        composedNote:
+          anyOf:
+            - type: string
+            - type: "null"
+        choiceNote:
+          oneOf:
+            - type: integer
+              format: int64
+            - type: "null"
+        plainNote:
+          type: string
+        tags:
+          type:
+            - array
+            - "null"
+          items:
+            type: string

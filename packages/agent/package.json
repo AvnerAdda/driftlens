@@ -11,18 +11,25 @@
       "types": "./dist/index.d.ts"
     }
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "prebuild": "rm -rf dist *.tsbuildinfo",
     "build": "tsc -b",
     "test": "vitest run",
+    "prepack": "npm run build",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@driftlens/types": "*",
-    "@driftlens/mcp-server": "*",
     "@driftlens/analysis": "*",
+    "@driftlens/mcp-server": "*",
+    "@driftlens/types": "*",
     "commander": "^13.0.0",
     "consola": "^3.4.0",
+    "fast-glob": "^3.3.3",
     "ora": "^8.2.0",
+    "yaml": "^2.7.0",
     "zod": "^3.24.0"
   }
 }

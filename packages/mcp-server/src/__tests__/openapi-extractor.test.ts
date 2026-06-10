@@ -52,6 +52,97 @@ describe("extractOpenApi", () => {
     expect(user!.properties.find((p) => p.name === "email")).toBeUndefined();
   });
 
+  it("extracts nullable metadata across 3.0 and 3.1 dialects", async () => {
+    const result = await extractOpenApi(fixture("nullable-openapi.yaml"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const contact = result.data.entities.find(
+      (e) => e.kind === "schema" && e.name === "Contact",
+    );
+    expect(contact).toBeDefined();
+    const prop = (name: string) => contact!.properties.find((p) => p.name === name)!;
+
+    // 3.0 keyword: nullable: true
+    expect(prop("legacyNote").metadata.nullable).toBe(true);
+    expect(prop("legacyNote").type).toBe("string");
+
+    // 3.1 type union: ["string", "null"]
+    expect(prop("unionNote").metadata.nullable).toBe(true);
+    expect(prop("unionNote").type).toBe("string");
+
+    // 3.1 anyOf with { type: "null" } member
+    expect(prop("composedNote").metadata.nullable).toBe(true);
+    expect(prop("composedNote").type).toBe("string");
+
+    // 3.1 oneOf with { type: "null" } member — resolves inner type and format
+    expect(prop("choiceNote").metadata.nullable).toBe(true);
+    expect(prop("choiceNote").type).toBe("integer");
+    expect(prop("choiceNote").metadata.format).toBe("int64");
+
+    // plain property stays non-nullable
+    expect(prop("plainNote").metadata.nullable).toBe(false);
+
+    // nullable array union keeps isArray and item type
+    expect(prop("tags").metadata.nullable).toBe(true);
+    expect(prop("tags").metadata.isArray).toBe(true);
+    expect(prop("tags").type).toBe("string");
+  });
+
+  it("extracts isArray metadata for array properties", async () => {
+    const result = await extractOpenApi(fixture("simple-blog-openapi.yaml"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const post = result.data.entities.find(
+      (e) => e.kind === "schema" && e.name === "Post",
+    );
+    expect(post).toBeDefined();
+
+    // Non-array property should have isArray: false
+    const titleProp = post!.properties.find((p) => p.name === "title");
+    expect(titleProp!.metadata.isArray).toBe(false);
+
+    // Also verify on User schema
+    const user = result.data.entities.find(
+      (e) => e.kind === "schema" && e.name === "User",
+    );
+    const idProp = user!.properties.find((p) => p.name === "id");
+    expect(idProp!.metadata.isArray).toBe(false);
+  });
+
+  it("extracts enum component schemas as enum entities", async () => {
+    const result = await extractOpenApi(fixture("enum-openapi.yaml"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const actionType = result.data.entities.find((e) => e.name === "ActionType");
+    expect(actionType).toBeDefined();
+    expect(actionType!.kind).toBe("enum");
+    expect(actionType!.properties.map((prop) => prop.name)).toEqual([
+      "LABEL",
+      "ARCHIVE",
+      "MARK_READ",
+    ]);
+    expect(actionType!.properties.every((prop) => prop.type === "enum_value")).toBe(true);
+  });
+
+  it("marks component schemas by request/response usage", async () => {
+    const result = await extractOpenApi(fixture("request-response-openapi.yaml"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const user = result.data.entities.find((e) => e.name === "User");
+    const createUserInput = result.data.entities.find((e) => e.name === "CreateUserInput");
+
+    expect(user?.metadata?.openapiUsage).toEqual(["response"]);
+    expect(user?.metadata?.responseSchema).toBe(true);
+    expect(user?.metadata?.requestSchema).toBe(false);
+    expect(createUserInput?.metadata?.openapiUsage).toEqual(["request"]);
+    expect(createUserInput?.metadata?.requestSchema).toBe(true);
+    expect(createUserInput?.metadata?.responseSchema).toBe(false);
+  });
+
   it("returns parse_error for malformed OpenAPI", async () => {
     const result = await extractOpenApi(fixture("malformed-openapi.yaml"));
     expect(result.ok).toBe(false);

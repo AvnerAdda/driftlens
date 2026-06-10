@@ -1,0 +1,6 @@
+{
+  "name": "configured-prisma-fixture",
+  "prisma": {
+    "schema": "db/schema"
+  }
+}

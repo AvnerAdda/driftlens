@@ -1,0 +1,27 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/**
+ * JSDoc-style block comment describing the enum below.
+ * @mrleebo/prisma-ast cannot tokenize these without preprocessing.
+ */
+enum ErrorGroupState {
+  PENDING
+  RESOLVED
+}
+
+model User {
+  id    Int     @id @default(autoincrement())
+  email String  @unique
+  /// doc comment stays intact
+  name  String?
+}
+
+/* single-line block comment between models */
+model Post {
+  id     Int    @id @default(autoincrement())
+  title  String @default("/* not a comment */")
+  userId Int
+}

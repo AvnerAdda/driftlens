@@ -73,4 +73,29 @@ describe("DB001 — Type mismatch", () => {
     const signals = db001TypeMismatch.detect(db, api);
     expect(signals).toHaveLength(0);
   });
+
+  it("detects DB to frontend type mismatch when no API layer is present", () => {
+    const db = makeDbState([{ name: "id", type: "integer", originalType: "Int" }]);
+    const frontend: LayerState = {
+      layer: "frontend",
+      format: "typescript",
+      sourceFile: "types.ts",
+      extractedAt: new Date().toISOString(),
+      entities: [
+        {
+          name: "User",
+          kind: "interface",
+          properties: [
+            { name: "id", type: "string", required: true, metadata: {} },
+          ],
+        },
+      ],
+      metadata: {},
+    };
+
+    const signals = db001TypeMismatch.detect(db, frontend);
+    expect(signals).toHaveLength(1);
+    expect(signals[0].layers).toEqual(["database", "frontend"]);
+    expect(signals[0].description).toContain("frontend");
+  });
 });

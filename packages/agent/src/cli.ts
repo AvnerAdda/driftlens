@@ -22,6 +22,9 @@ export async function run(argv: string[] = process.argv): Promise<void> {
     .option("--strict", "Exit 3 when checks are skipped")
     .option("--fail-fast", "Stop on first error")
     .option("--json-output <file>", "Write JSON report to file")
+    .option("--top <number>", "Show only the top N highest-severity findings", parseInt)
+    .option("--suppress-all", "Generate bulk suppression file from current findings")
+    .option("--prune-suppressions", "Warn about unused suppression entries")
     .action(async (options) => {
       const exitCode = await scan(process.cwd(), {
         format: options.format,
@@ -31,6 +34,9 @@ export async function run(argv: string[] = process.argv): Promise<void> {
         strict: options.strict,
         failFast: options.failFast,
         jsonOutput: options.jsonOutput,
+        top: options.top,
+        suppressAll: options.suppressAll,
+        pruneSuppressions: options.pruneSuppressions,
       });
       process.exit(exitCode);
     });

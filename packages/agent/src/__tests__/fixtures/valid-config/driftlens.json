@@ -1,0 +1,11 @@
+{
+  "$schema": "https://driftlens.dev/schema.json",
+  "rules": {
+    "DB001": "error",
+    "DB003": "off"
+  },
+  "files": {
+    "include": ["src/**"],
+    "ignore": ["**/generated/**"]
+  }
+}
