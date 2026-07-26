@@ -100,9 +100,12 @@ export interface AutoDetectOptions {
  * Auto-detect stacks.
  * Strategy:
  * 1. If config provides include/ignore patterns, use glob-based discovery
- * 2. Try root-level detection (fast path for simple projects)
- * 3. Check for workspace configuration (pnpm/npm), search within workspace dirs
- * 4. Fall back to recursive glob discovery
+ * 2. Check for workspace configuration (pnpm/npm), search within workspace dirs
+ * 3. Root-level detection — always merged with the recursive pass below, never
+ *    returned alone: a marker file at the root doesn't mean the rest of the
+ *    tree has nothing else (e.g. a root schema.prisma plus nested Zod/TS files
+ *    that only a recursive scan would reach)
+ * 4. Recursive glob discovery, merged with root-level results
  */
 export async function autoDetectStacks(
   cwd: string,
@@ -127,18 +130,10 @@ export async function autoDetectStacks(
     }
   }
 
-  // 3. Root-level detection (fast path for simple projects)
+  // 3. Root-level detection (always merged below, never returned early)
   const rootDetected = await rootLevelDetect(cwd);
-  const hasSchemaOrCodeLayers = rootDetected.some(
-    (s) => s.name === "prisma" || s.name === "openapi" || s.name === "typescript" || s.name === "zod",
-  );
 
-  // If root-level found schema/code layers, it's a simple project — return as-is
-  if (rootDetected.length > 0 && hasSchemaOrCodeLayers) {
-    return rootDetected;
-  }
-
-  // 4. Glob-based discovery (merges with any root-level infra results)
+  // 4. Glob-based discovery (merges with any root-level results)
   const discovered = await discoverFiles({ cwd });
   if (discovered.length > 0) {
     // Merge root-level results with glob results, deduplicating

@@ -76,6 +76,18 @@ describe("extractPrisma", () => {
     expect(postsProp!.metadata.isArray).toBe(true);
   });
 
+  it("does not mark enum-typed fields as relations", async () => {
+    const result = await extractPrisma(fixture("simple-blog.prisma"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const user = result.data.entities.find((e) => e.name === "User");
+    const roleProp = user!.properties.find((p) => p.name === "role");
+    expect(roleProp!.type).toBe("Role");
+    expect(roleProp!.metadata.isRelation).toBe(false);
+    expect(roleProp!.metadata.isRelationScalar).toBe(false);
+  });
+
   it("marks relation scalar fields referenced by @relation(fields)", async () => {
     const result = await extractPrisma(fixture("simple-blog.prisma"));
     expect(result.ok).toBe(true);

@@ -28,14 +28,24 @@ function normalizePrismaType(fieldType: string | { type: string; name: string })
   return PRISMA_TYPE_MAP[typeName] ?? typeName;
 }
 
+function collectEnumNames(schema: { list: Array<{ type: string; name?: string }> }): Set<string> {
+  const enumNames = new Set<string>();
+  for (const block of schema.list) {
+    if (block.type === "enum" && block.name) enumNames.add(block.name);
+  }
+  return enumNames;
+}
+
 function isRelationField(
   field: { fieldType: string | { type: string; name: string }; attributes?: Array<{ name: string }> },
+  enumNames: Set<string>,
 ): boolean {
   // Explicit @relation attribute
   if (field.attributes?.some((a) => a.name === "relation")) return true;
-  // Implicit relation: field type is not a known Prisma scalar
+  // Implicit relation: field type is neither a known Prisma scalar nor a declared enum
   const typeName = typeof field.fieldType === "string" ? field.fieldType : field.fieldType.name;
-  return !(typeName in PRISMA_TYPE_MAP);
+  if (typeName in PRISMA_TYPE_MAP) return false;
+  return !enumNames.has(typeName);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -254,6 +264,7 @@ async function handler(input: { filePath: string }): Promise<Result<LayerState, 
   }
 
   const entities: Entity[] = [];
+  const enumNames = collectEnumNames(schema);
 
   for (const block of schema.list) {
     if (block.type === "model") {
@@ -270,7 +281,7 @@ async function handler(input: { filePath: string }): Promise<Result<LayerState, 
         if (prop.type === "field") {
           const isId = prop.attributes?.some((a) => a.name === "id") ?? false;
           const isUnique = prop.attributes?.some((a) => a.name === "unique") ?? false;
-          const isRelation = isRelationField(prop);
+          const isRelation = isRelationField(prop, enumNames);
           const relationName = relationScalarFields.get(prop.name);
 
           properties.push({

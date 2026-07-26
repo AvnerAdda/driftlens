@@ -6,6 +6,7 @@ import { autoDetectStacks } from "../auto-detect.js";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const npmFixture = join(__dirname, "fixtures", "npm-workspace");
 const monorepoFixture = join(__dirname, "fixtures", "monorepo-project");
+const singlePackageFixture = join(__dirname, "fixtures", "single-package-root-prisma");
 
 describe("autoDetectStacks", () => {
   it("discovers files in npm workspace via workspace resolution", async () => {
@@ -37,6 +38,14 @@ describe("autoDetectStacks", () => {
 
     expect(stacks).toHaveLength(1);
     expect(stacks[0].name).toBe("prisma");
+  });
+
+  it("does not stop at a root-level marker — still finds nested files in a single-package project", async () => {
+    const stacks = await autoDetectStacks(singlePackageFixture);
+
+    const names = stacks.map((s) => s.name);
+    expect(names).toContain("prisma");
+    expect(names).toContain("zod");
   });
 
   it("respects config ignore patterns", async () => {

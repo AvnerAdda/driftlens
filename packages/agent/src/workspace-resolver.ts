@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import fg from "fast-glob";
 import YAML from "yaml";
@@ -89,9 +89,22 @@ async function tryNpmWorkspace(cwd: string): Promise<WorkspaceInfo | null> {
   return { type: "npm", root, packageDirs: dirs };
 }
 
+async function isRepoBoundary(dir: string): Promise<boolean> {
+  try {
+    await stat(join(dir, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Walk upward from start to find a file by name.
  * Returns the full path if found, null otherwise.
+ * Stops at the nearest repository root (a directory containing `.git`) so the
+ * search can't escape the project being scanned into an unrelated ancestor
+ * directory — e.g. a project with no root package.json sitting inside some
+ * other checkout should never pick up that checkout's manifest.
  */
 async function findFileUpward(start: string, filename: string): Promise<string | null> {
   let dir = start;
@@ -105,6 +118,8 @@ async function findFileUpward(start: string, filename: string): Promise<string |
     } catch {
       // Not found at this level
     }
+
+    if (await isRepoBoundary(dir)) break;
 
     const parent = dirname(dir);
     if (parent === dir || dir === root) break;
