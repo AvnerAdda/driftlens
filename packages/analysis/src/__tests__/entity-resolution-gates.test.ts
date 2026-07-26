@@ -6,10 +6,12 @@ function makeEntity(
   name: string,
   kind: string,
   props: Array<{ name: string; type?: string }>,
+  metadata: Record<string, unknown> = {},
 ): Entity {
   return {
     name,
     kind,
+    metadata,
     properties: props.map((p) => ({
       name: p.name,
       type: p.type ?? "string",
@@ -19,10 +21,10 @@ function makeEntity(
   };
 }
 
-function makeLayer(layer: "api" | "frontend", entities: Entity[]): LayerState {
+function makeLayer(layer: "api" | "frontend", entities: Entity[], format?: string): LayerState {
   return {
     layer,
-    format: layer === "api" ? "openapi" : "typescript",
+    format: format ?? (layer === "api" ? "openapi" : "typescript"),
     sourceFile: layer === "api" ? "openapi.yaml" : "types.ts",
     extractedAt: new Date().toISOString(),
     entities,
@@ -59,6 +61,58 @@ describe("findMatchingProperty type-compatibility gate", () => {
     expect(match?.name).toBe("subscribersCount");
   });
 
+  it("rejects qualifier-only fuzzy matches even when types are compatible", () => {
+    const dbModel = makeEntity("DestinationCalendar", "table", [
+      { name: "integration", type: "string" },
+    ]);
+
+    const match = findMatchingProperty("integrationTitle", dbModel, {
+      sourceType: "string",
+      sourceLayer: "api",
+      targetLayer: "database",
+    });
+    expect(match).toBeUndefined();
+  });
+
+  it("rejects identifier fields matched to timestamp fields", () => {
+    const apiSchema = makeEntity("TaskItem", "schema", [
+      { name: "updatedAt", type: "string" },
+    ]);
+
+    const match = findMatchingProperty("updatedById", apiSchema, {
+      sourceType: "string",
+      sourceLayer: "database",
+      targetLayer: "api",
+    });
+    expect(match).toBeUndefined();
+  });
+
+  it("rejects middle-qualifier matches like frameworkInstanceId to frameworkId", () => {
+    const frontendType = makeEntity("Requirement", "type", [
+      { name: "frameworkId", type: "string" },
+    ]);
+
+    const match = findMatchingProperty("frameworkInstanceId", frontendType, {
+      sourceType: "string",
+      sourceLayer: "database",
+      targetLayer: "frontend",
+    });
+    expect(match).toBeUndefined();
+  });
+
+  it("rejects same-prefix fuzzy matches with extra trailing mode tokens", () => {
+    const apiSchema = makeEntity("Survey", "schema", [
+      { name: "customHeadScripts", type: "string" },
+    ]);
+
+    const match = findMatchingProperty("customHeadScriptsMode", apiSchema, {
+      sourceType: "string",
+      sourceLayer: "database",
+      targetLayer: "api",
+    });
+    expect(match).toBeUndefined();
+  });
+
   it("exact matches are never gated by type", () => {
     const apiSchema = makeEntity("User", "schema", [
       { name: "age", type: "string" },
@@ -73,13 +127,44 @@ describe("findMatchingProperty type-compatibility gate", () => {
     expect(match?.name).toBe("age");
   });
 
-  it("applies no gate when sourceType is not provided", () => {
+  it("keeps non-qualifier fuzzy matches when sourceType is not provided", () => {
     const apiSchema = makeEntity("User", "schema", [
-      { name: "primaryEmail", type: "string" },
+      { name: "subscribersCount", type: "integer" },
     ]);
 
-    const match = findMatchingProperty("primary", apiSchema);
-    expect(match?.name).toBe("primaryEmail");
+    const match = findMatchingProperty("subscriberCount", apiSchema);
+    expect(match?.name).toBe("subscribersCount");
+  });
+});
+
+describe("findMatchingEntity Zod usage gate", () => {
+  it("skips write/action Zod schemas during DB to frontend matching", () => {
+    const dbEntity = makeEntity("ApiKey", "table", [
+      { name: "id" },
+      { name: "expiresAt" },
+    ]);
+    const frontend = makeLayer("frontend", [
+      makeEntity("apiKey", "schema", [
+        { name: "expiresAt", type: "enum" },
+      ], { zodSchemaUsage: "write" }),
+    ], "zod");
+
+    expect(findMatchingEntity("ApiKey", frontend, dbEntity)).toBeUndefined();
+  });
+
+  it("keeps read Zod schemas eligible for DB to frontend matching", () => {
+    const dbEntity = makeEntity("Customer", "table", [
+      { name: "id" },
+      { name: "externalId" },
+    ]);
+    const frontend = makeLayer("frontend", [
+      makeEntity("Customer", "schema", [
+        { name: "id" },
+        { name: "externalId" },
+      ], { zodSchemaUsage: "read" }),
+    ], "zod");
+
+    expect(findMatchingEntity("Customer", frontend, dbEntity)?.name).toBe("Customer");
   });
 });
 

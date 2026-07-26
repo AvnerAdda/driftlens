@@ -38,6 +38,34 @@ function isRelationField(
   return !(typeName in PRISMA_TYPE_MAP);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function extractRelationScalarFields(
+  relationField: { name: string; attributes?: Array<{ name: string; args?: unknown[] }> },
+): Array<{ scalarField: string; relationName: string }> {
+  const fields: Array<{ scalarField: string; relationName: string }> = [];
+
+  for (const attribute of relationField.attributes ?? []) {
+    if (attribute.name !== "relation") continue;
+    for (const arg of attribute.args ?? []) {
+      if (!isRecord(arg) || !isRecord(arg.value)) continue;
+      const keyValue = arg.value;
+      if (keyValue.type !== "keyValue" || keyValue.key !== "fields") continue;
+      if (!isRecord(keyValue.value) || keyValue.value.type !== "array") continue;
+      const fieldNames = Array.isArray(keyValue.value.args) ? keyValue.value.args : [];
+      for (const fieldName of fieldNames) {
+        if (typeof fieldName === "string") {
+          fields.push({ scalarField: fieldName, relationName: relationField.name });
+        }
+      }
+    }
+  }
+
+  return fields;
+}
+
 const IGNORED_PRISMA_DIRS = new Set([
   ".git",
   "node_modules",
@@ -229,12 +257,21 @@ async function handler(input: { filePath: string }): Promise<Result<LayerState, 
 
   for (const block of schema.list) {
     if (block.type === "model") {
+      const relationScalarFields = new Map<string, string>();
+      for (const prop of block.properties) {
+        if (prop.type !== "field") continue;
+        for (const relationScalar of extractRelationScalarFields(prop)) {
+          relationScalarFields.set(relationScalar.scalarField, relationScalar.relationName);
+        }
+      }
+
       const properties: Property[] = [];
       for (const prop of block.properties) {
         if (prop.type === "field") {
           const isId = prop.attributes?.some((a) => a.name === "id") ?? false;
           const isUnique = prop.attributes?.some((a) => a.name === "unique") ?? false;
           const isRelation = isRelationField(prop);
+          const relationName = relationScalarFields.get(prop.name);
 
           properties.push({
             name: prop.name,
@@ -244,6 +281,8 @@ async function handler(input: { filePath: string }): Promise<Result<LayerState, 
               isId,
               isUnique,
               isRelation,
+              isRelationScalar: relationName !== undefined,
+              ...(relationName ? { relationName } : {}),
               isArray: prop.array ?? false,
               originalType: typeof prop.fieldType === "string" ? prop.fieldType : prop.fieldType.name,
             },

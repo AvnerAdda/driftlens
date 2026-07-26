@@ -136,6 +136,15 @@ describe("DB007 — Array/scalar mismatch", () => {
     expect(signals).toHaveLength(0);
   });
 
+  it("skips Prisma Json fields even when API exposes an array shape", () => {
+    const db = makeDbState([{ name: "questions", type: "object", isArray: false }]);
+    db.entities[0].properties[0].metadata.originalType = "Json";
+    const api = makeApiState([{ name: "questions", type: "object", isArray: true }]);
+
+    const signals = db007ArrayScalarMismatch.detect(db, api);
+    expect(signals).toHaveLength(0);
+  });
+
   it("includes evidence from both layers", () => {
     const db = makeDbState([{ name: "tags", type: "string", isArray: true }]);
     const api = makeApiState([{ name: "tags", type: "string", isArray: false }]);

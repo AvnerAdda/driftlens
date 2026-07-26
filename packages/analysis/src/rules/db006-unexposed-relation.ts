@@ -2,13 +2,20 @@ import type { DriftRule, DriftSignal, LayerState } from "@driftlens/types";
 import { findMatchingEntity, findMatchingProperty } from "../entity-resolution.js";
 
 /**
- * Check if the FK's related entity appears as a nested object in the API schema.
- * e.g., FK "authorId" → check if "author" exists in the API schema.
+ * Check if the relation appears as a nested object in the API schema.
+ * e.g., relation scalar "authorId" → check if "author" exists in the API schema.
  */
-function hasNestedRelation(fkName: string, targetEntity: { properties: Array<{ name: string }> }): boolean {
-  // Strip "Id" suffix to get the relation name
-  if (!fkName.endsWith("Id")) return false;
-  const relationName = fkName.slice(0, -2);
+function hasNestedRelation(
+  relationScalar: { name: string; metadata: Record<string, unknown> },
+  targetEntity: { properties: Array<{ name: string }> },
+): boolean {
+  const relationName = typeof relationScalar.metadata.relationName === "string"
+    ? relationScalar.metadata.relationName
+    : relationScalar.name.endsWith("Id")
+      ? relationScalar.name.slice(0, -2)
+      : undefined;
+  if (!relationName) return false;
+
   return targetEntity.properties.some(
     (p) => p.name.toLowerCase() === relationName.toLowerCase(),
   );
@@ -16,9 +23,9 @@ function hasNestedRelation(fkName: string, targetEntity: { properties: Array<{ n
 
 export const db006UnexposedRelation: DriftRule = {
   id: "DB006",
-  name: "Relation/FK not exposed in API",
+  name: "Relation scalar not exposed in API",
   description:
-    "Database foreign key field is not exposed in the corresponding API schema",
+    "Database relation scalar field is not exposed in the corresponding API schema",
   sourceLayers: ["database"],
   targetLayers: ["api"],
   changeType: "informational",
@@ -32,9 +39,10 @@ export const db006UnexposedRelation: DriftRule = {
       if (!targetEntity || targetEntity.kind !== "schema") continue;
 
       for (const prop of entity.properties) {
-        // Only check actual FK columns (ending with "Id", not virtual relation fields)
+        // Only check scalar fields that Prisma relation metadata points at.
+        // Plain identifier columns (asyncJobId, externalCalendarId) may not be FKs.
         if (prop.metadata.isRelation) continue;
-        if (!prop.name.endsWith("Id")) continue;
+        if (prop.metadata.isRelationScalar !== true) continue;
 
         // Skip if the FK field is directly exposed
         const targetProp = findMatchingProperty(prop.name, targetEntity, {
@@ -47,7 +55,7 @@ export const db006UnexposedRelation: DriftRule = {
 
         // Suppress if the API has a nested object for the relation instead
         // e.g., "authorId" → "author" exists in API = intentional design
-        if (hasNestedRelation(prop.name, targetEntity)) continue;
+        if (hasNestedRelation(prop, targetEntity)) continue;
 
         signals.push({
           id: `DB006-${entity.name}-${prop.name}`,
@@ -56,13 +64,13 @@ export const db006UnexposedRelation: DriftRule = {
           severity: "low",
           changeType: "informational",
           confidence: 1.0,
-          description: `Foreign key '${prop.name}' in model '${entity.name}' is not exposed in API schema '${targetEntity.name}'`,
+          description: `Relation scalar '${prop.name}' in model '${entity.name}' is not exposed in API schema '${targetEntity.name}'`,
           evidence: [
             {
               layer: "database",
               sourceFile: source.sourceFile,
               entityName: entity.name,
-              detail: `FK field '${prop.name}' exists in model`,
+              detail: `Relation scalar field '${prop.name}' exists in model`,
             },
             {
               layer: "api",

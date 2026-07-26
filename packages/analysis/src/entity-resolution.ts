@@ -23,6 +23,66 @@ export function normalizeEntityName(name: string): string {
     .toLowerCase();
 }
 
+function normalizedNameTokens(name: string): string[] {
+  return normalizeEntityName(name).split("_").filter(Boolean);
+}
+
+function isOrderedSubsequence(shorter: string[], longer: string[]): boolean {
+  if (shorter.length === 0 || shorter.length > longer.length) return false;
+  let shorterIndex = 0;
+  for (const token of longer) {
+    if (token === shorter[shorterIndex]) shorterIndex++;
+    if (shorterIndex === shorter.length) return true;
+  }
+  return false;
+}
+
+function isQualifierOnlyPropertyMatch(sourceName: string, targetName: string): boolean {
+  const sourceTokens = normalizedNameTokens(sourceName);
+  const targetTokens = normalizedNameTokens(targetName);
+  if (sourceTokens.length === targetTokens.length) return false;
+
+  const shorter = sourceTokens.length < targetTokens.length ? sourceTokens : targetTokens;
+  const longer = sourceTokens.length < targetTokens.length ? targetTokens : sourceTokens;
+  return isOrderedSubsequence(shorter, longer);
+}
+
+function singularizeToken(token: string): string {
+  if (token.endsWith("ies") && token.length > 3) return `${token.slice(0, -3)}y`;
+  if (token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  return token;
+}
+
+function arePropertyTokensSimilar(a: string, b: string): boolean {
+  if (a === b) return true;
+  return singularizeToken(a) === singularizeToken(b);
+}
+
+function similarPropertyTokenCount(sourceName: string, targetName: string): number {
+  const sourceTokens = normalizedNameTokens(sourceName);
+  const targetTokens = normalizedNameTokens(targetName);
+  const matchedTargets = new Set<number>();
+  let matches = 0;
+
+  for (const sourceToken of sourceTokens) {
+    const targetIndex = targetTokens.findIndex(
+      (targetToken, index) => !matchedTargets.has(index) && arePropertyTokensSimilar(sourceToken, targetToken),
+    );
+    if (targetIndex === -1) continue;
+    matchedTargets.add(targetIndex);
+    matches++;
+  }
+
+  return matches;
+}
+
+function hasEnoughTokenEvidenceForFuzzyProperty(sourceName: string, targetName: string): boolean {
+  const sourceTokens = normalizedNameTokens(sourceName);
+  const targetTokens = normalizedNameTokens(targetName);
+  if (sourceTokens.length <= 1 && targetTokens.length <= 1) return true;
+  return similarPropertyTokenCount(sourceName, targetName) >= 2;
+}
+
 /**
  * Dice coefficient: 2 * |bigrams(a) ∩ bigrams(b)| / (|bigrams(a)| + |bigrams(b)|)
  * Returns 0.0–1.0 similarity score.
@@ -130,6 +190,17 @@ function sharedMeaningfulFieldCount(a: Entity, b: Entity): number {
 /** Minimum shared non-ubiquitous fields for a Dice-based fuzzy entity match */
 const MIN_FUZZY_SHARED_FIELDS = 2;
 
+function isWriteZodSchema(entity: Entity, targetState: LayerState): boolean {
+  return targetState.layer === "frontend"
+    && targetState.format === "zod"
+    && entity.metadata?.zodSchemaUsage === "write";
+}
+
+function shouldSkipTargetEntityMatching(entity: Entity, targetState: LayerState): boolean {
+  if (shouldSkipEntityMatching(entity)) return true;
+  return isWriteZodSchema(entity, targetState);
+}
+
 export function findMatchingEntity(
   name: string,
   targetState: LayerState,
@@ -150,9 +221,9 @@ export function findMatchingEntity(
   const opts = { ...DEFAULT_MATCH_OPTIONS, ...options };
   const normalized = normalizeEntityName(name);
 
-  // Filter candidates — skip DTOs, pagination wrappers, path params
+  // Filter candidates — skip API DTO wrappers and write/action Zod schemas.
   const candidates = opts.skipDtos
-    ? targetState.entities.filter((e) => !shouldSkipEntityMatching(e))
+    ? targetState.entities.filter((e) => !shouldSkipTargetEntityMatching(e, targetState))
     : targetState.entities;
 
   // Stage 1: exact normalized match — high confidence, accept even with low field overlap
@@ -263,6 +334,9 @@ export function findMatchingProperty(
   for (const prop of entity.properties) {
     const score = diceCoefficient(normalized, normalizeEntityName(prop.name));
     if (score <= bestScore || score < 0.7) continue;
+
+    if (isQualifierOnlyPropertyMatch(name, prop.name)) continue;
+    if (!hasEnoughTokenEvidenceForFuzzyProperty(name, prop.name)) continue;
 
     if (options?.sourceType !== undefined) {
       const compatible =

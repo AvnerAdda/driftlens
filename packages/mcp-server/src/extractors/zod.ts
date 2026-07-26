@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
+import { Node, Project, type Expression, type ObjectLiteralExpression, type VariableStatement } from "ts-morph";
 import { z } from "zod";
 import type {
   LayerState,
@@ -290,6 +291,467 @@ function extractProperties(objectSchema: z.ZodObject<Record<string, z.ZodTypeAny
   return properties;
 }
 
+type ZodSchemaUsage = "read" | "write" | "unknown";
+
+interface ZodSchemaClassification extends Record<string, unknown> {
+  zodSchemaUsage: ZodSchemaUsage;
+  zodSchemaUsageReason: string;
+}
+
+const WRITE_PATH_SEGMENTS = new Set([
+  "action",
+  "actions",
+  "server-actions",
+  "command",
+  "commands",
+  "form",
+  "forms",
+  "mutation",
+  "mutations",
+]);
+
+const READ_PATH_SEGMENTS = new Set([
+  "contract",
+  "contracts",
+  "output",
+  "outputs",
+  "response",
+  "responses",
+]);
+
+const WRITE_NAME_PREFIXES = [
+  "add",
+  "archive",
+  "approve",
+  "cancel",
+  "change",
+  "complete",
+  "connect",
+  "create",
+  "delete",
+  "disconnect",
+  "generate",
+  "invite",
+  "patch",
+  "reject",
+  "remove",
+  "reset",
+  "restore",
+  "revoke",
+  "send",
+  "set",
+  "start",
+  "stop",
+  "submit",
+  "toggle",
+  "update",
+  "upload",
+  "upsert",
+];
+
+const READ_NAME_PREFIXES = ["fetch", "get", "list", "read", "view"];
+
+const WRITE_NAME_SUFFIXES = [
+  "Action",
+  "Args",
+  "Body",
+  "Command",
+  "Form",
+  "FormData",
+  "Input",
+  "Inputs",
+  "Mutation",
+  "Params",
+  "Payload",
+  "Request",
+];
+
+const READ_NAME_SUFFIXES = [
+  "Dto",
+  "DTO",
+  "Output",
+  "Public",
+  "Read",
+  "Response",
+  "Result",
+  "View",
+];
+
+function hasCamelPrefix(name: string, prefix: string): boolean {
+  if (!name.toLowerCase().startsWith(prefix)) return false;
+  const next = name.at(prefix.length);
+  return next !== undefined && /[A-Z0-9]/.test(next);
+}
+
+function zodClassificationCoreName(exportName: string): string {
+  return exportName.replace(/Schema$/, "").replace(/Enum$/, "");
+}
+
+function pathSegments(filePath: string): string[] {
+  return filePath.replaceAll("\\", "/").split("/").filter(Boolean).map((segment) => segment.toLowerCase());
+}
+
+function classifyZodSchemaUsage(exportName: string, filePath: string): ZodSchemaClassification {
+  const segments = pathSegments(filePath);
+  const writeSegment = segments.find((segment) => WRITE_PATH_SEGMENTS.has(segment));
+  if (writeSegment) {
+    return { zodSchemaUsage: "write", zodSchemaUsageReason: `path segment '${writeSegment}'` };
+  }
+
+  const coreName = zodClassificationCoreName(exportName);
+  const writePrefix = WRITE_NAME_PREFIXES.find((prefix) => hasCamelPrefix(coreName, prefix));
+  if (writePrefix) {
+    return { zodSchemaUsage: "write", zodSchemaUsageReason: `export prefix '${writePrefix}'` };
+  }
+
+  const writeSuffix = WRITE_NAME_SUFFIXES.find((suffix) => coreName.endsWith(suffix) && coreName.length > suffix.length);
+  if (writeSuffix) {
+    return { zodSchemaUsage: "write", zodSchemaUsageReason: `export suffix '${writeSuffix}'` };
+  }
+
+  const readSegment = segments.find((segment) => READ_PATH_SEGMENTS.has(segment));
+  if (readSegment) {
+    return { zodSchemaUsage: "read", zodSchemaUsageReason: `path segment '${readSegment}'` };
+  }
+
+  const readPrefix = READ_NAME_PREFIXES.find((prefix) => hasCamelPrefix(coreName, prefix));
+  if (readPrefix) {
+    return { zodSchemaUsage: "read", zodSchemaUsageReason: `export prefix '${readPrefix}'` };
+  }
+
+  const readSuffix = READ_NAME_SUFFIXES.find((suffix) => coreName.endsWith(suffix) && coreName.length > suffix.length);
+  if (readSuffix) {
+    return { zodSchemaUsage: "read", zodSchemaUsageReason: `export suffix '${readSuffix}'` };
+  }
+
+  return { zodSchemaUsage: "unknown", zodSchemaUsageReason: "no usage hint" };
+}
+
+interface StaticResolvedType extends ResolvedType {
+  optional: boolean;
+}
+
+function unknownStaticType(originalZodType: string): StaticResolvedType {
+  return {
+    type: "object",
+    nullable: false,
+    nullish: false,
+    optional: false,
+    isArray: false,
+    isEnum: false,
+    originalZodType,
+  };
+}
+
+function unwrapStaticExpression(expression: Expression): Expression {
+  let current = expression;
+  while (Node.isParenthesizedExpression(current) || Node.isAsExpression(current)) {
+    current = current.getExpression();
+  }
+  return current;
+}
+
+function isZNamespace(expression: Expression): boolean {
+  return Node.isIdentifier(expression) && expression.getText() === "z";
+}
+
+function getZodMethodCall(expression: Expression): { method: string; receiver: Expression; args: Node[] } | undefined {
+  const unwrapped = unwrapStaticExpression(expression);
+  if (!Node.isCallExpression(unwrapped)) return undefined;
+  const callee = unwrapped.getExpression();
+  if (!Node.isPropertyAccessExpression(callee)) return undefined;
+  return {
+    method: callee.getName(),
+    receiver: callee.getExpression(),
+    args: unwrapped.getArguments(),
+  };
+}
+
+function stringLiteralValue(expression: Expression): string | undefined {
+  const text = unwrapStaticExpression(expression).getText();
+  const match = text.match(/^["'`]([^"'`]*)["'`]$/);
+  return match?.[1];
+}
+
+function extractStaticEnumValues(expression: Expression): string[] | undefined {
+  const unwrapped = unwrapStaticExpression(expression);
+  if (!Node.isArrayLiteralExpression(unwrapped)) return undefined;
+
+  const values: string[] = [];
+  for (const element of unwrapped.getElements()) {
+    const value = stringLiteralValue(element as Expression);
+    if (value === undefined) return undefined;
+    values.push(value);
+  }
+  return values;
+}
+
+function getVariableInitializers(sourceFileText: string): Map<string, Expression> {
+  const project = new Project({ useInMemoryFileSystem: true });
+  const sourceFile = project.createSourceFile("input.ts", sourceFileText);
+  const initializers = new Map<string, Expression>();
+
+  for (const declaration of sourceFile.getVariableDeclarations()) {
+    const initializer = declaration.getInitializer();
+    if (initializer) initializers.set(declaration.getName(), initializer);
+  }
+
+  return initializers;
+}
+
+function resolveStaticZodType(
+  expression: Expression,
+  initializers: Map<string, Expression>,
+  visited = new Set<string>(),
+): StaticResolvedType {
+  const unwrapped = unwrapStaticExpression(expression);
+
+  if (Node.isIdentifier(unwrapped)) {
+    const name = unwrapped.getText();
+    const initializer = initializers.get(name);
+    if (!initializer || visited.has(name)) return unknownStaticType(name);
+
+    visited.add(name);
+    const resolved = resolveStaticZodType(initializer, initializers, visited);
+    visited.delete(name);
+    return { ...resolved, originalZodType: name };
+  }
+
+  const methodCall = getZodMethodCall(unwrapped);
+  if (!methodCall) return unknownStaticType(unwrapped.getText());
+
+  const { method, receiver, args } = methodCall;
+  const originalZodType = unwrapped.getText();
+
+  if (isZNamespace(unwrapStaticExpression(receiver))) {
+    switch (method) {
+      case "string":
+        return { type: "string", nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      case "number":
+        return { type: "number", nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      case "boolean":
+        return { type: "boolean", nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      case "bigint":
+        return { type: "bigint", nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      case "date":
+        return { type: "string", nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      case "enum": {
+        const values = args[0] && Node.isExpression(args[0]) ? extractStaticEnumValues(args[0]) : undefined;
+        return { type: "enum", nullable: false, nullish: false, optional: false, isArray: false, isEnum: true, enumValues: values ?? [], originalZodType };
+      }
+      case "nativeEnum":
+        return { type: "enum", nullable: false, nullish: false, optional: false, isArray: false, isEnum: true, enumValues: [], originalZodType };
+      case "array": {
+        const inner = args[0] && Node.isExpression(args[0])
+          ? resolveStaticZodType(args[0], initializers, visited)
+          : unknownStaticType("z.unknown()");
+        return { ...inner, isArray: true, originalZodType };
+      }
+      case "object":
+      case "record":
+        return { type: "object", nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      case "union": {
+        const unionArg = args[0];
+        if (!unionArg || !Node.isArrayLiteralExpression(unionArg)) return unknownStaticType(originalZodType);
+        const options = unionArg.getElements().filter(Node.isExpression);
+        const nullishOptions = new Set(
+          options
+            .map((option) => getZodMethodCall(option)?.method)
+            .filter((optionMethod): optionMethod is string => optionMethod === "null" || optionMethod === "undefined"),
+        );
+        const nonNullOptions = options.filter((option) => {
+          const optionMethod = getZodMethodCall(option)?.method;
+          return optionMethod !== "null" && optionMethod !== "undefined";
+        });
+        if (nonNullOptions.length !== 1) return unknownStaticType(originalZodType);
+        const inner = resolveStaticZodType(nonNullOptions[0], initializers, visited);
+        const nullable = inner.nullable || nullishOptions.has("null");
+        const optional = inner.optional || nullishOptions.has("undefined");
+        return { ...inner, nullable, optional, nullish: nullable && optional, originalZodType };
+      }
+      case "literal": {
+        const valueText = args[0]?.getText();
+        const type = valueText === undefined
+          ? "object"
+          : /^["'`]/.test(valueText)
+            ? "string"
+            : /^(true|false)$/.test(valueText)
+              ? "boolean"
+              : /^\d/.test(valueText)
+                ? "number"
+                : "object";
+        return { type, nullable: false, nullish: false, optional: false, isArray: false, isEnum: false, originalZodType };
+      }
+      case "unknown":
+      case "any":
+      case "null":
+      case "undefined":
+        return unknownStaticType(originalZodType);
+      default:
+        return unknownStaticType(originalZodType);
+    }
+  }
+
+  const inner = resolveStaticZodType(receiver, initializers, visited);
+  switch (method) {
+    case "nullable":
+      return { ...inner, nullable: true, originalZodType };
+    case "optional":
+      return { ...inner, optional: true, originalZodType };
+    case "nullish":
+      return { ...inner, nullable: true, nullish: true, optional: true, originalZodType };
+    case "array":
+      return { ...inner, isArray: true, originalZodType };
+    case "default":
+    case "catch":
+    case "describe":
+    case "refine":
+    case "superRefine":
+    case "transform":
+    case "pipe":
+    case "brand":
+    case "readonly":
+      return { ...inner, originalZodType };
+    default:
+      return unknownStaticType(originalZodType);
+  }
+}
+
+function findStaticObjectShape(
+  expression: Expression,
+  initializers: Map<string, Expression>,
+  visited = new Set<string>(),
+): ObjectLiteralExpression | undefined {
+  const unwrapped = unwrapStaticExpression(expression);
+
+  if (Node.isIdentifier(unwrapped)) {
+    const name = unwrapped.getText();
+    const initializer = initializers.get(name);
+    if (!initializer || visited.has(name)) return undefined;
+    visited.add(name);
+    const shape = findStaticObjectShape(initializer, initializers, visited);
+    visited.delete(name);
+    return shape;
+  }
+
+  const methodCall = getZodMethodCall(unwrapped);
+  if (!methodCall) return undefined;
+
+  const { method, receiver, args } = methodCall;
+  if (isZNamespace(unwrapStaticExpression(receiver))) {
+    const objectArg = args[0];
+    return method === "object" && objectArg && Node.isObjectLiteralExpression(objectArg)
+      ? objectArg
+      : undefined;
+  }
+
+  if (["nullable", "optional", "nullish", "default", "catch", "describe", "refine", "superRefine", "transform", "pipe", "brand", "readonly", "strict", "passthrough", "strip"].includes(method)) {
+    return findStaticObjectShape(receiver, initializers, visited);
+  }
+
+  return undefined;
+}
+
+function extractStaticProperties(
+  shape: ObjectLiteralExpression,
+  initializers: Map<string, Expression>,
+): Property[] {
+  const properties: Property[] = [];
+
+  for (const prop of shape.getProperties()) {
+    if (!Node.isPropertyAssignment(prop)) continue;
+    const initializer = prop.getInitializer();
+    if (!initializer) continue;
+
+    const resolved = resolveStaticZodType(initializer, initializers);
+    properties.push({
+      name: prop.getName(),
+      type: resolved.type,
+      required: !resolved.optional && !resolved.nullable,
+      metadata: {
+        nullable: resolved.nullable,
+        nullish: resolved.nullish,
+        isArray: resolved.isArray,
+        originalZodType: resolved.originalZodType,
+        extractionMode: "static-fallback",
+        ...(resolved.isEnum && resolved.enumValues ? { enumValues: resolved.enumValues } : {}),
+      },
+    });
+  }
+
+  return properties;
+}
+
+function isExportedVariable(statement: VariableStatement): boolean {
+  return statement.isExported();
+}
+
+async function extractStaticZodFallback(filePath: string, runtimeError: string): Promise<LayerState | undefined> {
+  let content: string;
+  try {
+    content = await readFile(filePath, "utf-8");
+  } catch {
+    return undefined;
+  }
+
+  try {
+    const project = new Project({ useInMemoryFileSystem: true });
+    const sourceFile = project.createSourceFile("input.ts", content);
+    const initializers = getVariableInitializers(content);
+    const entities: Entity[] = [];
+
+    for (const statement of sourceFile.getVariableStatements()) {
+      if (!isExportedVariable(statement)) continue;
+
+      for (const declaration of statement.getDeclarations()) {
+        const initializer = declaration.getInitializer();
+        if (!initializer) continue;
+
+        const exportName = declaration.getName();
+        const shape = findStaticObjectShape(initializer, initializers);
+        if (shape) {
+          entities.push({
+            name: exportName.replace(/Schema$/, ""),
+            kind: "schema",
+            properties: extractStaticProperties(shape, initializers),
+            metadata: { extractionMode: "static-fallback", ...classifyZodSchemaUsage(exportName, filePath) },
+          });
+          continue;
+        }
+
+        const resolved = resolveStaticZodType(initializer, initializers);
+        if (!resolved.isEnum) continue;
+        entities.push({
+          name: exportName.replace(/Schema$/, "").replace(/Enum$/, ""),
+          kind: "enum",
+          properties: (resolved.enumValues ?? []).map((value) => ({
+            name: value,
+            type: "enum_value",
+            required: true,
+            metadata: { extractionMode: "static-fallback" },
+          })),
+          metadata: { extractionMode: "static-fallback", ...classifyZodSchemaUsage(exportName, filePath) },
+        });
+      }
+    }
+
+    if (entities.length === 0) return undefined;
+    return {
+      layer: "frontend",
+      format: "zod",
+      sourceFile: filePath,
+      extractedAt: new Date().toISOString(),
+      entities,
+      metadata: {
+        extractionMode: "static-fallback",
+        runtimeImportError: runtimeError.split("\n")[0],
+      },
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export interface ZodExtractionOptions {
   timeoutMs?: number;
 }
@@ -458,6 +920,10 @@ async function handler(input: { filePath: string; timeoutMs?: number }): Promise
       // specifier that is NOT the file itself ("Cannot find package 'zod'
       // imported from <file>" mentions the file, so match the specifier)
       const msg = jitiError instanceof Error ? jitiError.message : "";
+      const nativeMsg = nativeError instanceof Error ? nativeError.message : `Failed to import: ${filePath}`;
+      const staticFallback = await extractStaticZodFallback(filePath, msg || nativeMsg);
+      if (staticFallback) return ok(staticFallback);
+
       const missingSpecifier = msg.match(/Cannot find (?:package|module) '([^']+)'/)?.[1];
       const isDepsIssue =
         missingSpecifier !== undefined &&
@@ -467,7 +933,7 @@ async function handler(input: { filePath: string; timeoutMs?: number }): Promise
         code: isDepsIssue ? "parse_error" : "file_not_found",
         message: isDepsIssue
           ? `Zod schema import failed — project dependencies not installed. Run 'npm install' in the project root first. (${msg.split("\n")[0]})`
-          : (nativeError instanceof Error ? nativeError.message : `Failed to import: ${filePath}`),
+          : nativeMsg,
         sourceFile: filePath,
         retryable: isDepsIssue,
       });
@@ -493,6 +959,7 @@ async function handler(input: { filePath: string; timeoutMs?: number }): Promise
         name: entityName,
         kind: "schema",
         properties,
+        metadata: classifyZodSchemaUsage(exportName, filePath),
       });
       continue;
     }
@@ -512,6 +979,7 @@ async function handler(input: { filePath: string; timeoutMs?: number }): Promise
         name: entityName,
         kind: "enum",
         properties,
+        metadata: classifyZodSchemaUsage(exportName, filePath),
       });
     }
   }
@@ -528,7 +996,7 @@ async function handler(input: { filePath: string; timeoutMs?: number }): Promise
 
 export const zodExtractor = {
   name: "extract_zod_schema",
-  description: "Extract entities and properties from Zod schema definitions via runtime introspection",
+  description: "Extract entities and properties from Zod schema definitions via runtime introspection with static fallback",
   inputSchema: z.object({ filePath: z.string(), timeoutMs: z.number().positive().optional() }),
   handler,
 } as const;

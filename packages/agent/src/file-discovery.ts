@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname, relative } from "node:path";
+import { dirname } from "node:path";
 import fg from "fast-glob";
 
 export interface DiscoveryOptions {
@@ -79,12 +79,6 @@ const PENALTY_SEGMENTS = [
   "reference", "references",
 ];
 
-const ZOD_ENTRYPOINT_SUFFIXES = [
-  "src/schemas/index.ts",
-  "src/schemas.ts",
-  "schemas/index.ts",
-];
-
 const ZOD_CONTENT_PATTERNS = [
   /from\s+["']zod(?:\/v\d+)?["']/,
   /import\s+[^;]*["']zod(?:\/v\d+)?["']/,
@@ -102,12 +96,7 @@ function expandIncludePatterns(include: string[]): string[] {
   });
 }
 
-async function isZodCandidate(filePath: string, cwd: string): Promise<boolean> {
-  const relativePath = relative(cwd, filePath).replaceAll("\\", "/").toLowerCase();
-  if (ZOD_ENTRYPOINT_SUFFIXES.some((suffix) => relativePath.endsWith(suffix))) {
-    return true;
-  }
-
+async function isZodCandidate(filePath: string): Promise<boolean> {
   try {
     const content = await readFile(filePath, "utf-8");
     return ZOD_CONTENT_PATTERNS.some((pattern) => pattern.test(content));
@@ -272,7 +261,7 @@ export async function discoverFiles(
 
     for (const filePath of matches) {
       if (includeSet && !includeSet.has(filePath)) continue;
-      if (name === "zod" && !(await isZodCandidate(filePath, cwd))) continue;
+      if (name === "zod" && !(await isZodCandidate(filePath))) continue;
       if (seen.has(filePath)) continue;
       seen.add(filePath);
       discovered.push({ name, filePath });

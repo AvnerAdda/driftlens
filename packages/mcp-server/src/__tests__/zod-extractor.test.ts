@@ -173,8 +173,59 @@ describe("zod-extractor", () => {
     expect(names).toEqual(["email", "id", "nickname"]);
   });
 
-  it("classifies missing third-party dependencies as an install problem", async () => {
+  it("falls back to static extraction when third-party dependencies block runtime import", async () => {
     const result = await extractZod(fixture("missing-dep-zod.ts"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.data.metadata.extractionMode).toBe("static-fallback");
+
+    const orphan = result.data.entities.find((e) => e.name === "Orphan");
+    expect(orphan).toBeDefined();
+    expect(orphan!.properties.find((p) => p.name === "id")?.type).toBe("string");
+
+    const email = orphan!.properties.find((p) => p.name === "email");
+    expect(email?.required).toBe(false);
+    expect(email?.metadata.nullable).toBe(true);
+
+    const nickname = orphan!.properties.find((p) => p.name === "nickname");
+    expect(nickname?.required).toBe(false);
+    expect(nickname?.metadata.nullable).toBe(false);
+
+    const bio = orphan!.properties.find((p) => p.name === "bio");
+    expect(bio?.required).toBe(false);
+    expect(bio?.metadata.nullable).toBe(true);
+    expect(bio?.metadata.nullish).toBe(true);
+
+    const roles = orphan!.properties.find((p) => p.name === "roles");
+    expect(roles?.type).toBe("enum");
+    expect(roles?.metadata.isArray).toBe(true);
+    expect(roles?.metadata.enumValues).toEqual(["ADMIN", "USER"]);
+
+    const role = result.data.entities.find((e) => e.name === "Role" && e.kind === "enum");
+    expect(role?.properties.map((p) => p.name)).toEqual(["ADMIN", "USER"]);
+  });
+
+  it("classifies Zod schema usage from file path and export name", async () => {
+    const actionResult = await extractZod(fixture("actions/schema.ts"));
+    expect(actionResult.ok).toBe(true);
+    if (!actionResult.ok) return;
+
+    const apiKey = actionResult.data.entities.find((e) => e.name === "apiKey");
+    expect(apiKey?.metadata?.zodSchemaUsage).toBe("write");
+    expect(apiKey?.metadata?.zodSchemaUsageReason).toBe("path segment 'actions'");
+
+    const responseResult = await extractZod(fixture("response-zod.ts"));
+    expect(responseResult.ok).toBe(true);
+    if (!responseResult.ok) return;
+
+    const customer = responseResult.data.entities.find((e) => e.name === "CustomerResponse");
+    expect(customer?.metadata?.zodSchemaUsage).toBe("read");
+    expect(customer?.metadata?.zodSchemaUsageReason).toBe("export suffix 'Response'");
+  });
+
+  it("classifies missing third-party dependencies as an install problem when static extraction cannot recover", async () => {
+    const result = await extractZod(fixture("missing-dep-no-schema-zod.ts"));
     expect(result.ok).toBe(false);
     if (result.ok) return;
 

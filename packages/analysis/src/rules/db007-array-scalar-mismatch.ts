@@ -1,5 +1,10 @@
-import type { DriftRule, DriftSignal, LayerState } from "@driftlens/types";
+import type { DriftRule, DriftSignal, LayerState, Property } from "@driftlens/types";
 import { findMatchingEntity, findMatchingProperty } from "../entity-resolution.js";
+
+function isPrismaJsonField(prop: Property): boolean {
+  const originalType = prop.metadata.originalType;
+  return originalType === "Json" || originalType === "json";
+}
 
 export const db007ArrayScalarMismatch: DriftRule = {
   id: "DB007",
@@ -21,6 +26,7 @@ export const db007ArrayScalarMismatch: DriftRule = {
 
       for (const prop of entity.properties) {
         if (prop.metadata.isRelation) continue;
+        if (isPrismaJsonField(prop)) continue;
 
         const targetProp = findMatchingProperty(prop.name, targetEntity, {
           sourceType: prop.type,

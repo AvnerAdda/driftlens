@@ -112,6 +112,16 @@ describe("file-discovery", () => {
     expect(zodPaths.some((p) => p.endsWith("actions/notes/schema.ts"))).toBe(false);
   });
 
+  it("filters pure Zod barrel entrypoints whose exports are discovered separately", async () => {
+    const files = await discoverFiles({ cwd: monorepoFixture });
+    const zodPaths = files
+      .filter((f) => f.name === "zod")
+      .map((f) => f.filePath);
+
+    expect(zodPaths.some((p) => p.endsWith("schemas/index.ts"))).toBe(false);
+    expect(zodPaths.some((p) => p.endsWith("schemas/user.ts"))).toBe(true);
+  });
+
   it("returns absolute file paths", async () => {
     const files = await discoverFiles({ cwd: monorepoFixture });
 

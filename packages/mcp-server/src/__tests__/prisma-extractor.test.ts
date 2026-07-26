@@ -76,6 +76,21 @@ describe("extractPrisma", () => {
     expect(postsProp!.metadata.isArray).toBe(true);
   });
 
+  it("marks relation scalar fields referenced by @relation(fields)", async () => {
+    const result = await extractPrisma(fixture("simple-blog.prisma"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const post = result.data.entities.find((e) => e.name === "Post");
+    const authorIdProp = post!.properties.find((p) => p.name === "authorId");
+    expect(authorIdProp!.metadata.isRelation).toBe(false);
+    expect(authorIdProp!.metadata.isRelationScalar).toBe(true);
+    expect(authorIdProp!.metadata.relationName).toBe("author");
+
+    const idProp = post!.properties.find((p) => p.name === "id");
+    expect(idProp!.metadata.isRelationScalar).toBe(false);
+  });
+
   it("returns 0 entities for an empty schema", async () => {
     const result = await extractPrisma(fixture("empty.prisma"));
     expect(result.ok).toBe(true);
