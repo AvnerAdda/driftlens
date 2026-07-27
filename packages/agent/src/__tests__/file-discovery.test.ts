@@ -112,6 +112,15 @@ describe("file-discovery", () => {
     expect(zodPaths.some((p) => p.endsWith("actions/notes/schema.ts"))).toBe(false);
   });
 
+  it("discovers Zod content inside tRPC-style router files", async () => {
+    const files = await discoverFiles({ cwd: monorepoFixture });
+    const zodPaths = files
+      .filter((f) => f.name === "zod")
+      .map((f) => f.filePath);
+
+    expect(zodPaths.some((p) => p.endsWith("routers/note.ts"))).toBe(true);
+  });
+
   it("filters pure Zod barrel entrypoints whose exports are discovered separately", async () => {
     const files = await discoverFiles({ cwd: monorepoFixture });
     const zodPaths = files

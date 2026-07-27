@@ -233,6 +233,49 @@ describe("zod-extractor", () => {
     expect(result.error.retryable).toBe(true);
   });
 
+  it("extracts tRPC procedure inputs and outputs as read/write-classified entities", async () => {
+    const result = await extractZod(fixture("trpc-router-zod.ts"));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const names = result.data.entities.map((e) => e.name).sort();
+    expect(names).toEqual([
+      "note.create.input",
+      "note.list.input",
+      "note.list.output",
+      "note.settings.update.input",
+    ]);
+
+    // Mutation input: write-classified regardless of naming, with the merged shape
+    const createInput = result.data.entities.find((e) => e.name === "note.create.input");
+    expect(createInput?.metadata.zodSchemaUsage).toBe("write");
+    expect(createInput?.metadata.zodSchemaUsageReason).toBe("trpc procedure input");
+    expect(createInput?.metadata.trpcProcedureType).toBe("mutation");
+    const title = createInput?.properties.find((p) => p.name === "title");
+    expect(title?.type).toBe("string");
+    expect(title?.required).toBe(true);
+    const body = createInput?.properties.find((p) => p.name === "body");
+    expect(body?.required).toBe(false);
+
+    // Query output: read-classified even though the procedure is a query, not a mutation
+    const listOutput = result.data.entities.find((e) => e.name === "note.list.output");
+    expect(listOutput?.metadata.zodSchemaUsage).toBe("read");
+    expect(listOutput?.metadata.zodSchemaUsageReason).toBe("trpc procedure output");
+    expect(listOutput?.metadata.trpcProcedureType).toBe("query");
+    const status = listOutput?.properties.find((p) => p.name === "status");
+    expect(status?.type).toBe("enum");
+    expect(status?.metadata.enumValues).toEqual(["DRAFT", "PUBLISHED"]);
+
+    // Query input: still write-classified — input shape, not the entity's read contract
+    const listInput = result.data.entities.find((e) => e.name === "note.list.input");
+    expect(listInput?.metadata.zodSchemaUsage).toBe("write");
+
+    // Nested router: dot-separated procedure name flattened under the base router name
+    const nestedInput = result.data.entities.find((e) => e.name === "note.settings.update.input");
+    expect(nestedInput).toBeDefined();
+    expect(nestedInput?.properties.find((p) => p.name === "theme")?.metadata.enumValues).toEqual(["LIGHT", "DARK"]);
+  });
+
   it("times out runtime imports that hang", async () => {
     const result = await extractZod(fixture("slow-zod.ts"), { timeoutMs: 50 });
     expect(result.ok).toBe(false);

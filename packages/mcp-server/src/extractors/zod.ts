@@ -291,6 +291,133 @@ function extractProperties(objectSchema: z.ZodObject<Record<string, z.ZodTypeAny
   return properties;
 }
 
+interface TrpcProcedureDef {
+  type?: unknown;
+  inputs?: unknown;
+  output?: unknown;
+}
+
+interface TrpcRouterLike {
+  _def: { procedures: Record<string, unknown> };
+}
+
+/**
+ * Duck-types a tRPC router built via `t.router({...})` — checked structurally
+ * (no @trpc/server import) so any tRPC v10/v11-shaped router is recognized
+ * regardless of the consuming project's exact version.
+ */
+function isTrpcRouter(value: unknown): value is TrpcRouterLike {
+  if (value === null || typeof value !== "object") return false;
+  const def = (value as { _def?: unknown })._def;
+  if (def === null || typeof def !== "object") return false;
+  const procedures = (def as { procedures?: unknown }).procedures;
+  return procedures !== null && typeof procedures === "object";
+}
+
+function getTrpcProcedureDef(procedure: unknown): TrpcProcedureDef | undefined {
+  // A built procedure is callable (typeof "function") with `_def` attached as
+  // a property, not a plain object — unlike the router itself.
+  if (procedure === null || (typeof procedure !== "object" && typeof procedure !== "function")) return undefined;
+  const def = (procedure as { _def?: unknown })._def;
+  if (def === null || typeof def !== "object") return undefined;
+  return def as TrpcProcedureDef;
+}
+
+function trpcRouterBaseName(exportName: string): string {
+  return exportName.replace(/Router$/, "") || exportName;
+}
+
+/** Merge one or more chained `.input(...)` schemas the way tRPC itself does: later fields win. */
+function mergedObjectProperties(schemas: unknown[]): Property[] | undefined {
+  const objectSchemas = schemas
+    .filter((s): s is z.ZodTypeAny => isZodSchema(s) && isObjectSchema(s))
+    .map((s) => unwrapToObject(s))
+    .filter((s): s is z.ZodObject<Record<string, z.ZodTypeAny>> => s !== null);
+  if (objectSchemas.length === 0) return undefined;
+
+  const properties = new Map<string, Property>();
+  for (const objectSchema of objectSchemas) {
+    for (const prop of extractProperties(objectSchema)) {
+      properties.set(prop.name, prop);
+    }
+  }
+  return [...properties.values()];
+}
+
+function trpcOutputEntity(
+  output: unknown,
+  entityName: string,
+  procedureType: unknown,
+): Entity | undefined {
+  if (!isZodSchema(output)) return undefined;
+  const metadata = {
+    zodSchemaUsage: "read" as const,
+    zodSchemaUsageReason: "trpc procedure output",
+    ...(typeof procedureType === "string" ? { trpcProcedureType: procedureType } : {}),
+  };
+
+  if (isObjectSchema(output)) {
+    const objectSchema = unwrapToObject(output);
+    if (!objectSchema) return undefined;
+    return { name: entityName, kind: "schema", properties: extractProperties(objectSchema), metadata };
+  }
+
+  if (isEnumSchema(output)) {
+    const resolved = resolveZodType(output);
+    const properties: Property[] = (resolved.enumValues ?? []).map((v) => ({
+      name: v,
+      type: "enum_value",
+      required: true,
+      metadata: {},
+    }));
+    return { name: entityName, kind: "enum", properties, metadata };
+  }
+
+  return undefined;
+}
+
+/**
+ * Extract entities from a tRPC router's procedures via runtime introspection.
+ * A built procedure's `_def.inputs` (array, merged if `.input()` was chained)
+ * and `_def.output` are the real Zod schema objects regardless of whether the
+ * source wrote them inline, as an imported const, or behind `satisfies T` —
+ * all of that is erased by the time the router is a live runtime object.
+ * Inputs are classified "write" (a request/command payload, not an entity's
+ * full read shape) and outputs "read", independent of query/mutation/
+ * subscription — that dimension only describes the transport, not the shape.
+ */
+function extractTrpcRouterEntities(router: TrpcRouterLike, exportName: string): Entity[] {
+  const entities: Entity[] = [];
+  const routerBaseName = trpcRouterBaseName(exportName);
+
+  for (const [procedureName, procedure] of Object.entries(router._def.procedures)) {
+    const procDef = getTrpcProcedureDef(procedure);
+    if (!procDef) continue;
+
+    const inputs = Array.isArray(procDef.inputs) ? procDef.inputs : [];
+    const inputProperties = mergedObjectProperties(inputs);
+    if (inputProperties) {
+      entities.push({
+        name: `${routerBaseName}.${procedureName}.input`,
+        kind: "schema",
+        properties: inputProperties,
+        metadata: {
+          zodSchemaUsage: "write",
+          zodSchemaUsageReason: "trpc procedure input",
+          ...(typeof procDef.type === "string" ? { trpcProcedureType: procDef.type } : {}),
+        },
+      });
+    }
+
+    if (procDef.output !== undefined) {
+      const outputEntity = trpcOutputEntity(procDef.output, `${routerBaseName}.${procedureName}.output`, procDef.type);
+      if (outputEntity) entities.push(outputEntity);
+    }
+  }
+
+  return entities;
+}
+
 type ZodSchemaUsage = "read" | "write" | "unknown";
 
 interface ZodSchemaClassification extends Record<string, unknown> {
@@ -756,13 +883,61 @@ export interface ZodExtractionOptions {
   timeoutMs?: number;
 }
 
+/**
+ * Strip `//` and `/* *\/` comments from JSONC source, tracking string
+ * boundaries so `/` and `*` inside string values are never mistaken for
+ * comment delimiters — tsconfig path-alias values like `"~/*"` and `include`
+ * globs like `"**\/*.ts"` both contain literal `/*`/`*\/` sequences that a
+ * naive regex-based stripper would misread as real comment markers.
+ */
+function stripJsonComments(text: string): string {
+  let out = "";
+  let i = 0;
+  let inString = false;
+  while (i < text.length) {
+    const ch = text[i];
+
+    if (inString) {
+      out += ch;
+      if (ch === "\\") {
+        out += text[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      i++;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === "/" && text[i + 1] === "/") {
+      const eol = text.indexOf("\n", i);
+      i = eol === -1 ? text.length : eol;
+      continue;
+    }
+
+    if (ch === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      i = close === -1 ? text.length : close + 2;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 /** Tolerant tsconfig parse: whole-line comments, block comments, trailing commas */
 function parseJsonc(text: string): Record<string, unknown> | undefined {
   try {
-    const stripped = text
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^\s*\/\/.*$/gm, "")
-      .replace(/,\s*([}\]])/g, "$1");
+    const stripped = stripJsonComments(text).replace(/,\s*([}\]])/g, "$1");
     return JSON.parse(stripped) as Record<string, unknown>;
   } catch {
     return undefined;
@@ -944,6 +1119,12 @@ async function handler(input: { filePath: string; timeoutMs?: number }): Promise
 
   for (const [exportName, value] of Object.entries(mod)) {
     if (exportName === "default" || exportName === "__esModule") continue;
+
+    if (isTrpcRouter(value)) {
+      entities.push(...extractTrpcRouterEntities(value, exportName));
+      continue;
+    }
+
     if (!isZodSchema(value)) continue;
 
     // Handle z.object() schemas → entities

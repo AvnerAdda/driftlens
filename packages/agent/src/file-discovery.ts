@@ -46,6 +46,8 @@ export const DISCOVERY_PATTERNS: Record<string, string[]> = {
     "**/*.schemas.ts",
     "**/*schema.ts",
     "**/*schemas.ts",
+    "**/routers/**/*.ts",
+    "**/router/**/*.ts",
   ],
   "docker-compose": [
     "**/docker-compose.yml",

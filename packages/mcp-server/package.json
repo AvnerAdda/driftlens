@@ -26,5 +26,8 @@
     "ts-morph": "^24.0.0",
     "yaml": "^2.7.0",
     "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@trpc/server": "^11.18.0"
   }
 }

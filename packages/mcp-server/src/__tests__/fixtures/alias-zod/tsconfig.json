@@ -4,5 +4,10 @@
     "paths": {
       "@lib/*": ["./lib/*"]
     }
-  }
+  },
+  /* the include globs below deliberately look like comment delimiters when
+     read character by character, to guard against a JSONC comment-stripper
+     that isn't string-aware corrupting the paths above */
+  "include": ["**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules"]
 }
